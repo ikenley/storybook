@@ -39,20 +39,12 @@ export default class ImageGeneratorService {
     title: string,
     description: string,
     artNote: string,
-    linesS3Bucket: string,
-    linesS3Key: string,
+    lines: string[],
   ): Promise<S3Result> {
     console.log(
       "generateImages",
-      JSON.stringify({ jobId, title, description, linesS3Bucket, linesS3Key }),
+      JSON.stringify({ jobId, title, description, lines }),
     );
-
-    // Get lines from S3
-    const lines = await this.fileService.readJsonFromS3<string[]>(
-      linesS3Bucket,
-      linesS3Key,
-    );
-    console.log("lines", JSON.stringify(lines));
 
     // For the title + each line, generate an image
     const storyConfig: StorybookConfig = {

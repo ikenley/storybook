@@ -32,6 +32,16 @@ variable "sns_email_addresses" {
   type = set(string)
 }
 
+variable "reviewer_emails" {
+  description = "Who reviews each story's text. Each must be in human-review's allowed_human_emails, or the review can't be created."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.reviewer_emails) > 0
+    error_message = "At least one reviewer is required."
+  }
+}
+
 variable "gemini_api_key" {
   type = string
 }

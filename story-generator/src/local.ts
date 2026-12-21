@@ -1,5 +1,4 @@
 import dotenv from "dotenv";
-import { requireEnv } from "./config/env.ts";
 import handler from "./lambda_function.ts";
 
 // Set the NODE_ENV to 'development' by default
@@ -15,16 +14,40 @@ const main = async () => {
   //   ArtNote: `It should be in the style of surrealism`,
   // };
 
+  // GenerateImages with the reviewer-approved title and lines
   const event = {
     Command: "GenerateImages",
     JobId: "72f5fe55-5d3f-47e1-936e-bf857b8e6aee",
     Title: "The fish that learned to boogie",
     Description: `a fish that learns to dance.`,
     ArtNote: `It should be in the style of surrealism`,
-    LinesS3Bucket: requireEnv("DATA_LAKE_S3_BUCKET_NAME"),
-    LinesS3Key:
-      "ik-dev-storybook/2026-01-19/e4518f0b-aa16-40be-b7a1-395d3f305549-text.json",
+    Lines: [
+      "A little fish named Finn could swim,",
+      "But dancing? That was not for him.",
+      "Until one night the music played,",
+      "And Finn just boogied, unafraid!",
+    ],
   };
+
+  // Legacy GenerateImages input (pre-human-review state machine)
+  // const event = {
+  //   Command: "GenerateImages",
+  //   JobId: "72f5fe55-5d3f-47e1-936e-bf857b8e6aee",
+  //   Title: "The fish that learned to boogie",
+  //   Description: `a fish that learns to dance.`,
+  //   ArtNote: `It should be in the style of surrealism`,
+  //   LinesS3Bucket: requireEnv("DATA_LAKE_S3_BUCKET_NAME"),
+  //   LinesS3Key:
+  //     "ik-dev-storybook/2026-01-19/e4518f0b-aa16-40be-b7a1-395d3f305549-text.json",
+  // };
+
+  // const event = {
+  //   Command: "SendReviewOutcomeEmail",
+  //   Outcome: "DENIED",
+  //   Title: "The fish that learned to boogie",
+  //   Reason: "Please make it rhyme better",
+  //   ToEmailAddress: process.env.EXAMPLE_TO_EMAIL_ADDRESS!,
+  // };
 
   // const event = {
   //   Command: "SendConfirmationEmail",
