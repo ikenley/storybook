@@ -51,11 +51,7 @@ data "aws_ssm_parameter" "cdn_distribution_id" {
   name = "${local.static_output_prefix}/cdn_distribution_id"
 }
 
-# Manual Approve Lambda
-data "aws_ssm_parameter" "manual_approval_api_gateway_invoke_url" {
-  name = "${local.core_output_prefix}/manual-approve/api_gateway_invoke_url"
-}
-
-data "aws_ssm_parameter" "manual_approval_send_lambda_function_arn" {
-  name = "${local.core_output_prefix}/manual-approve/send_lambda_function_arn"
+# human-review: the state machine requests text reviews through its sfn-shim
+data "aws_ssm_parameter" "human_review_sfn_shim_function_arn" {
+  name = "/${var.namespace}/${var.env}/human-review/sfn_shim_function_arn"
 }

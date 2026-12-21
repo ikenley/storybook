@@ -1,59 +1,38 @@
-import { randomUUID } from "node:crypto";
 import {
   type BedrockRuntimeClient,
   InvokeModelCommand,
 } from "@aws-sdk/client-bedrock-runtime";
-import type FileService from "../s3/FileService.ts";
-import * as textUtil from "./textUtil.ts";
+import { parseStoryLines } from "./textUtil.ts";
 
+/** Returned to Step Functions, which passes `lines` to the human review.
+ *  Four short lines are far below the 256 KiB state payload limit. */
 export type TextGeneratorResponse = {
   jobId: string;
-  baseUrl: string;
-  s3Bucket: string;
-  s3Key: string;
-  s3Uri: string;
+  lines: string[];
 };
 
-export default class ImageGeneratorService {
+export default class TextGenerator {
   private bedrockRuntimeClient: BedrockRuntimeClient;
-  private fileService: FileService;
 
-  constructor(
-    bedrockRuntimeClient: BedrockRuntimeClient,
-    fileService: FileService,
-  ) {
+  constructor(bedrockRuntimeClient: BedrockRuntimeClient) {
     this.bedrockRuntimeClient = bedrockRuntimeClient;
-    this.fileService = fileService;
   }
 
-  /** Generate an image based on a prompt, save it to S3, and send image link. */
+  /** Generate the story's lines. */
   async generate(
     jobId: string,
     title: string,
-    desription: string,
+    description: string,
   ): Promise<TextGeneratorResponse> {
-    const lines = await this.generateText(title, desription);
-
-    const fileId = randomUUID();
-
-    const filePath = await this.fileService.writeToJsonFile(lines, fileId);
-
-    const s3Result = await this.fileService.uploadToS3(
-      filePath,
-      `${fileId}-text.json`,
-    );
-
-    const baseUrl = textUtil.getBaseUrl(title);
-
-    //return s3Result;
-    return { jobId, baseUrl, ...s3Result };
+    const lines = await this.generateText(title, description);
+    return { jobId, lines };
   }
 
   /** Generate the text for the story.
-   * Returnes the last 4 lines of the generated text as a string array.
+   * Returns the last 4 non-blank lines of the generated text.
    */
-  async generateText(title: string, desription: string): Promise<string[]> {
-    console.log("generateText", JSON.stringify({ title, desription }));
+  async generateText(title: string, description: string): Promise<string[]> {
+    console.log("generateText", JSON.stringify({ title, description }));
     const payload = {
       anthropic_version: "bedrock-2023-05-31",
       max_tokens: 1000,
@@ -62,7 +41,7 @@ export default class ImageGeneratorService {
           role: "user",
           content: `Write a 4-line rhyming children's poem. 
 
-It has the title "${title}". It is about ${desription}.`,
+It has the title "${title}". It is about ${description}.`,
         },
       ],
     };
@@ -82,18 +61,9 @@ It has the title "${title}". It is about ${desription}.`,
     const textResponse = responseBody.content[0].text;
     console.log("textResponse", JSON.stringify(textResponse));
 
-    const lines = this.getLinesFromModelResponse(textResponse);
+    const lines = parseStoryLines(textResponse);
     console.log("lines", JSON.stringify({ lines }));
 
     return lines;
-  }
-
-  /** Gets last 4 lines from response.
-   * Assumes that the last 4 lines will be the poem.
-   */
-  private getLinesFromModelResponse(modelTextResponse: string): string[] {
-    const allLines = modelTextResponse.split(/\r?\n/) || [];
-    const last4Lines = allLines.slice(-4);
-    return last4Lines;
   }
 }

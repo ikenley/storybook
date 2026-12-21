@@ -8,7 +8,7 @@ resource "aws_sfn_state_machine" "step_fn" {
 
   definition = <<EOF
 {
-  "Comment": "A description of my state machine",
+  "Comment": "Generate a storybook: write the text, have a human review and edit it, then illustrate and publish it",
   "StartAt": "CreateText",
   "States": {
     "CreateText": {
@@ -38,50 +38,238 @@ resource "aws_sfn_state_machine" "step_fn" {
       "ResultPath": "$.CreateText",
       "ResultSelector": {
         "JobId.$": "$.Payload.jobId",
-        "BaseUrl.$": "$.Payload.baseUrl",
-        "S3Bucket.$": "$.Payload.s3Bucket",
-        "S3Key.$": "$.Payload.s3Key",
-        "S3Uri.$": "$.Payload.s3Uri"
+        "Lines.$": "$.Payload.lines"
       },
-      "Next": "ManualApproveLambda"
+      "Next": "RequestReview"
     },
-    "ManualApproveLambda": {
+    "RequestReview": {
+      "Comment": "human-review sfn-shim: the reviewer can edit the title and lines before approving. The review expires after the API's 7-day default; TimeoutSeconds is a backstop beyond that.",
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
       "Parameters": {
-        "FunctionName": "${data.aws_ssm_parameter.manual_approval_send_lambda_function_arn.value}",
+        "FunctionName": "${data.aws_ssm_parameter.human_review_sfn_shim_function_arn.value}",
         "Payload": {
-          "ExecutionContext.$": "$$",
-          "APIGatewayEndpoint": "${data.aws_ssm_parameter.manual_approval_api_gateway_invoke_url.value}",
-          "EmailSnsTopic": "${aws_sns_topic.info_notification.arn}",
-          "Message.$": "States.Format('The text of your story is ready for review. Please see https://${local.aws_region}.console.aws.amazon.com/s3/object/${data.aws_ssm_parameter.data_lake_s3_bucket_name.value}?region=${local.aws_region}&bucketType=general&prefix={}.', $.CreateText.S3Key)"
+          "task_token.$": "$$.Task.Token",
+          "review": {
+            "api_version": "1",
+            "task_type": "STORYBOOK_TEXT",
+            "schema_version": "1",
+            "title.$": "States.Format('Storybook: {}', $$.Execution.Input.Title)",
+            "description": "Review the generated story. Edit the title or lines if needed, then approve to illustrate it, or deny with a reason for the requester.",
+            "notify": ${jsonencode(var.reviewer_emails)},
+            "payload": {
+              "content_type": "text/markdown",
+              "content.$": "States.Format('## {}\n\n**About:** {}\n\n**Art note:** {}\n\n**Requested by:** {}\n\n> {}  \n> {}  \n> {}  \n> {}', $$.Execution.Input.Title, $$.Execution.Input.Description, $$.Execution.Input.ArtNote, $$.Execution.Input.UserEmailAddress, States.ArrayGetItem($.CreateText.Lines, 0), States.ArrayGetItem($.CreateText.Lines, 1), States.ArrayGetItem($.CreateText.Lines, 2), States.ArrayGetItem($.CreateText.Lines, 3))"
+            },
+            "response_schema": {
+              "type": "object",
+              "required": ["title", "lines"],
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "title": "Title",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "\\S",
+                  "default.$": "$$.Execution.Input.Title"
+                },
+                "lines": {
+                  "type": "array",
+                  "title": "Lines",
+                  "description": "One illustrated page per line",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "\\S"
+                  },
+                  "default.$": "$.CreateText.Lines"
+                }
+              }
+            },
+            "ui_schema": {
+              "lines": {
+                "ui:options": {
+                  "addable": false,
+                  "removable": false,
+                  "orderable": false
+                }
+              }
+            }
+          }
         }
       },
-      "ResultPath": "$.ManualApproveLambda",
-      "Next": "ManualApproveChoiceState"
+      "TimeoutSeconds": 691200,
+      "Retry": [
+        {
+          "Comment": "Each retry gets a new task token, so it creates a new review; a failed attempt's review (if any) is left to expire.",
+          "ErrorEquals": ["HumanReview.CreateFailed"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 1
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["HumanReview.Expired"],
+          "ResultPath": "$.ReviewError",
+          "Next": "NotifyExpired"
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.ReviewError",
+          "Next": "PublishReviewFailure"
+        }
+      ],
+      "ResultPath": "$.Review",
+      "Next": "ReviewDecision"
     },
-    "ManualApproveChoiceState": {
+    "ReviewDecision": {
       "Type": "Choice",
       "Choices": [
         {
-          "Variable": "$.ManualApproveLambda.action",
-          "StringEquals": "approve",
-          "Next": "ApprovedPassState"
+          "Variable": "$.Review.decision",
+          "StringEquals": "APPROVE",
+          "Next": "NotifyApproved"
         },
         {
-          "Variable": "$.ManualApproveLambda.action",
-          "StringEquals": "reject",
-          "Next": "RejectedPassState"
+          "Variable": "$.Review.decision",
+          "StringEquals": "DENY",
+          "Next": "NotifyDenied"
         }
-      ]
+      ],
+      "Default": "UnexpectedDecision"
     },
-    "ApprovedPassState": {
-      "Type": "Pass",
+    "NotifyApproved": {
+      "Comment": "Tell the requester. A failed email is logged in the execution history, not fatal.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${aws_lambda_function.storybook_lambda.arn}:$LATEST",
+        "Payload": {
+          "Command": "SendReviewOutcomeEmail",
+          "Outcome": "APPROVED",
+          "Title.$": "$.Review.response.title",
+          "ToEmailAddress.$": "$$.Execution.Input.UserEmailAddress"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.NotifyError",
+          "Next": "CreateImage"
+        }
+      ],
+      "ResultPath": null,
       "Next": "CreateImage"
     },
-    "RejectedPassState": {
-      "Type": "Pass",
+    "NotifyDenied": {
+      "Comment": "Tell the requester. A failed email is logged in the execution history, not fatal.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${aws_lambda_function.storybook_lambda.arn}:$LATEST",
+        "Payload": {
+          "Command": "SendReviewOutcomeEmail",
+          "Outcome": "DENIED",
+          "Title.$": "$$.Execution.Input.Title",
+          "Reason.$": "$.Review.reason",
+          "ToEmailAddress.$": "$$.Execution.Input.UserEmailAddress"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.NotifyError",
+          "Next": "SnsPublish"
+        }
+      ],
+      "ResultPath": null,
       "Next": "SnsPublish"
+    },
+    "NotifyExpired": {
+      "Comment": "Tell the requester. A failed email is logged in the execution history, not fatal.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${aws_lambda_function.storybook_lambda.arn}:$LATEST",
+        "Payload": {
+          "Command": "SendReviewOutcomeEmail",
+          "Outcome": "EXPIRED",
+          "Title.$": "$$.Execution.Input.Title",
+          "ToEmailAddress.$": "$$.Execution.Input.UserEmailAddress"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.NotifyError",
+          "Next": "SnsPublish"
+        }
+      ],
+      "ResultPath": null,
+      "Next": "SnsPublish"
+    },
+    "PublishReviewFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "Message.$": "$",
+        "TopicArn": "${aws_sns_topic.info_notification.arn}"
+      },
+      "ResultPath": null,
+      "Next": "ReviewFailed"
+    },
+    "ReviewFailed": {
+      "Type": "Fail",
+      "ErrorPath": "$.ReviewError.Error",
+      "CausePath": "$.ReviewError.Cause"
+    },
+    "UnexpectedDecision": {
+      "Type": "Fail",
+      "Error": "Storybook.UnexpectedDecision",
+      "Cause": "The review resolved with a decision other than APPROVE or DENY"
     },
     "CreateImage": {
       "Type": "Task",
@@ -91,11 +279,10 @@ resource "aws_sfn_state_machine" "step_fn" {
         "Payload": {
           "Command": "GenerateImages",
           "JobId.$": "$.CreateText.JobId",
-          "Title.$": "$$.Execution.Input.Title",
+          "Title.$": "$.Review.response.title",
+          "Lines.$": "$.Review.response.lines",
           "Description.$": "$$.Execution.Input.Description",
-          "ArtNote.$": "$$.Execution.Input.ArtNote",
-          "LinesS3Bucket.$": "$.CreateText.S3Bucket",
-          "LinesS3Key.$": "$.CreateText.S3Key"
+          "ArtNote.$": "$$.Execution.Input.ArtNote"
         }
       },
       "Retry": [
@@ -115,7 +302,8 @@ resource "aws_sfn_state_machine" "step_fn" {
       "ResultSelector": {
         "S3Bucket.$": "$.Payload.s3Bucket",
         "S3Key.$": "$.Payload.s3Key",
-        "S3Uri.$": "$.Payload.s3Uri"
+        "S3Uri.$": "$.Payload.s3Uri",
+        "BaseUrl.$": "$.Payload.baseUrl"
       },
       "Next": "GenerateStaticSite"
     },
@@ -143,7 +331,7 @@ resource "aws_sfn_state_machine" "step_fn" {
               "Environment": [
                 {
                   "Name": "BASE_URL",
-                  "Value.$": "$.CreateText.BaseUrl"
+                  "Value.$": "$.CreateImage.BaseUrl"
                 }
               ]
             }
@@ -161,7 +349,7 @@ resource "aws_sfn_state_machine" "step_fn" {
         "FunctionName": "${aws_lambda_function.storybook_lambda.arn}:$LATEST",
         "Payload": {
           "Command": "SendConfirmationEmail",
-          "Title.$": "$$.Execution.Input.Title",
+          "Title.$": "$.Review.response.title",
           "ToEmailAddress.$": "$$.Execution.Input.UserEmailAddress",
           "SiteUrl.$": "$.GenerateStaticSite.SiteUrl"
         }
@@ -284,8 +472,8 @@ resource "aws_iam_policy" "step_fn" {
         "Resource" : [
           "${aws_lambda_function.storybook_lambda.arn}",
           "${aws_lambda_function.storybook_lambda.arn}:*",
-          "${data.aws_ssm_parameter.manual_approval_send_lambda_function_arn.value}",
-          "${data.aws_ssm_parameter.manual_approval_send_lambda_function_arn.value}:*"
+          "${data.aws_ssm_parameter.human_review_sfn_shim_function_arn.value}",
+          "${data.aws_ssm_parameter.human_review_sfn_shim_function_arn.value}:*"
         ]
       },
       {

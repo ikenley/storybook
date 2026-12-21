@@ -50,12 +50,15 @@ terraform apply
 ## Architecture
 
 The Step Function workflow (`iac/modules/main/ai_sfn_state_machine.tf`):
-1. **CreateText** - Lambda generates story text via Bedrock (Claude 3.5 Sonnet)
-2. **ManualApprove** - Human approval step with email notification
-3. **CreateImage** - Lambda generates images via Bedrock
-4. **GenerateStaticSite** - ECS Fargate task builds Astro site, deploys to S3/CloudFront
-5. **SendConfirmationEmail** - Lambda sends completion email via SES
+1. **CreateText** - Lambda generates the story's 4 lines via Bedrock and returns them in the state output
+2. **RequestReview** - human-review's sfn-shim (`waitForTaskToken`) emails `reviewer_emails`; the reviewer can edit the title and lines, then approves or denies. The review expires after 7 days (`HumanReview.Expired`)
+3. **Notify{Approved,Denied,Expired}** - Lambda emails the requester (`UserEmailAddress`) the outcome; a failed email doesn't fail the story
+4. **CreateImage** - Lambda generates images (Gemini) from the *approved* title and lines, and returns the site's `baseUrl` (`/storybook/<title-slug>-<first 8 of jobId>`)
+5. **GenerateStaticSite** - ECS Fargate task builds Astro site, deploys to S3/CloudFront
+6. **SendConfirmationEmail** - Lambda sends completion email via SES
 
-The Lambda function (`story-generator/src/lambda_function.ts`) handles multiple commands via a `Command` parameter: `GenerateText`, `GenerateImages`, `SendConfirmationEmail`.
+The Lambda function (`story-generator/src/lambda_function.ts`) handles multiple commands via a `Command` parameter: `GenerateText`, `GenerateImages`, `SendConfirmationEmail`, `SendReviewOutcomeEmail`. Unknown commands throw.
 
-Story configuration flows as JSON through S3, with each step reading/writing to a data lake bucket.
+Every state calls the Lambda at `:$LATEST`, including executions that started on an older state machine definition, so keep Lambda input changes backward compatible until those executions finish (e.g. `GenerateImages` still accepts the legacy `LinesS3Bucket`/`LinesS3Key`).
+
+The text and the human review travel in the state; the storybook config and images go through S3.
