@@ -10,8 +10,12 @@ export const getPath = (title: string) => {
   return `${lowerCasePath}/`;
 };
 
-/** Get list of titles + URL paths */
-const links = homeConfig.titles.map((t) => ({ title: t, path: getPath(t) }));
+/** Get list of titles + URL paths. Entries are {title, path}; legacy entries
+ * are bare titles whose path is derived from the title (pre-jobId-suffix). */
+type HomeEntry = string | { title: string; path: string };
+const links = (homeConfig.titles as HomeEntry[]).map((t) =>
+  typeof t === "string" ? { title: t, path: getPath(t) } : t,
+);
 ---
 
 <Layout title="Storybook">
