@@ -34,3 +34,6 @@ data
 dist
 sql
 terraform
+
+home_config.json
+story_config.json

@@ -37,6 +37,14 @@ on_exit() {
 trap on_exit EXIT
 aws s3 cp "$CONFIG_S3_URI" ./src/story_config.json
 
+# Download the homepage config before either build: the root `astro check` in
+# `npm run build` also type-checks homepage/, which imports home_config.json.
+# It is in .dockerignore, so the image never has a copy of its own.
+echo "Download homepage config"
+HOME_CONFIG_PATH="./homepage/src/home_config.json"
+HOME_CONFIG_PATH_TMP="./homepage/src/home_config.tmp.json"
+aws s3 cp "$HOME_CONFIG_S3_URI" "$HOME_CONFIG_PATH"
+
 echo "Loading environment variables"
 export BASE_URL=$BASE_URL
 echo "BASE_URL=$BASE_URL"
@@ -56,18 +64,18 @@ echo "Site is live at $SITE_URL"
 
 echo "Update homepage"
 
-echo "Download homepage config"
-HOME_CONFIG_PATH="./homepage/src/home_config.json"
-HOME_CONFIG_PATH_TMP="./homepage/src/home_config.tmp.json"
-aws s3 cp "$HOME_CONFIG_S3_URI" "$HOME_CONFIG_PATH"
-
 echo "Append new title to home_config"
-# TODO
-TITLE=$(jq '.cover.line' ./src/story_config.json)
+TITLE=$(jq -r '.cover.line' ./src/story_config.json)
+# The site path can't be derived from the title (BASE_URL carries a jobId
+# suffix), so store it. BASE_URL is /storybook/<slug>-<id>; the homepage
+# prepends STORYBOOK_URL_PREFIX (.../storybook) itself.
+STORY_PATH="${BASE_URL#/storybook/}/"
 echo "TITLE=$TITLE"
-# Use jq to parse home_config and append the title
+echo "STORY_PATH=$STORY_PATH"
+# Use jq to parse home_config and append the entry
 # You cannot overwrite in place, so we use a tmp file
-jq ".titles += [$TITLE]" "$HOME_CONFIG_PATH" > "$HOME_CONFIG_PATH_TMP"
+jq --arg title "$TITLE" --arg path "$STORY_PATH" \
+  '.titles += [{title: $title, path: $path}]' "$HOME_CONFIG_PATH" > "$HOME_CONFIG_PATH_TMP"
 mv "$HOME_CONFIG_PATH_TMP" "$HOME_CONFIG_PATH"
 
 echo "Build homepage"
