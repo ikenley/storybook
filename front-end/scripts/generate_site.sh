@@ -37,6 +37,14 @@ on_exit() {
 trap on_exit EXIT
 aws s3 cp "$CONFIG_S3_URI" ./src/story_config.json
 
+# Download the homepage config before either build: the root `astro check` in
+# `npm run build` also type-checks homepage/, which imports home_config.json.
+# It is in .dockerignore, so the image never has a copy of its own.
+echo "Download homepage config"
+HOME_CONFIG_PATH="./homepage/src/home_config.json"
+HOME_CONFIG_PATH_TMP="./homepage/src/home_config.tmp.json"
+aws s3 cp "$HOME_CONFIG_S3_URI" "$HOME_CONFIG_PATH"
+
 echo "Loading environment variables"
 export BASE_URL=$BASE_URL
 echo "BASE_URL=$BASE_URL"
@@ -55,11 +63,6 @@ echo "Site is live at $SITE_URL"
 # ---
 
 echo "Update homepage"
-
-echo "Download homepage config"
-HOME_CONFIG_PATH="./homepage/src/home_config.json"
-HOME_CONFIG_PATH_TMP="./homepage/src/home_config.tmp.json"
-aws s3 cp "$HOME_CONFIG_S3_URI" "$HOME_CONFIG_PATH"
 
 echo "Append new title to home_config"
 TITLE=$(jq -r '.cover.line' ./src/story_config.json)

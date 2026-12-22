@@ -19,7 +19,7 @@ resource "aws_ecs_task_definition" "storybook_task" {
   container_definitions = jsonencode([
     {
       name      = "storybook-ssg"
-      image     = "${aws_ecr_repository.storybook_task.repository_url}:11"
+      image     = "${aws_ecr_repository.storybook_task.repository_url}:12"
       cpu       = 1024
       memory    = 2048
       essential = true
@@ -160,6 +160,17 @@ resource "aws_iam_policy" "storybook_task_role" {
         ]
       },
       {
+        # generate_site.sh clears the homepage before re-uploading it
+        "Sid" : "S3DeleteHomepage",
+        "Effect" : "Allow",
+        "Action" : [
+          "s3:DeleteObject"
+        ],
+        "Resource" : [
+          "${data.aws_ssm_parameter.static_s3_bucket_arn.value}/storybook/home/*"
+        ]
+      },
+      {
         "Sid" : "CloudFrontInvalidation",
         "Effect" : "Allow",
         "Action" : [
@@ -168,10 +179,11 @@ resource "aws_iam_policy" "storybook_task_role" {
         "Resource" : "*"
       },
       {
-        "Sid" : "SendTaskSuccess",
+        "Sid" : "SendTaskResult",
         "Effect" : "Allow",
         "Action" : [
-          "states:SendTaskSuccess"
+          "states:SendTaskSuccess",
+          "states:SendTaskFailure"
         ],
         "Resource" : "*"
       }
