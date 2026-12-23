@@ -25,18 +25,18 @@
     "url": "https://github.com/ikenley/storybook"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "^3.1193.0",
-    "@aws-sdk/client-s3": "^3.1189.0",
-    "@aws-sdk/client-ses": "^3.1189.0",
-    "@google/genai": "^3.7.0"
+    "@aws-sdk/client-bedrock-runtime": "^3.1196.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/client-ses": "^3.1196.0",
+    "@google/genai": "^3.12.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@types/aws-lambda": "^8.10.165",
+    "@types/aws-lambda": "^8.10.166",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.1",
     "dotenv": "^18.0.10",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
