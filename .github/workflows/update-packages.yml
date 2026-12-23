@@ -37,8 +37,10 @@ jobs:
       # npm >= 12 is required by devEngines and the supply chain settings in .npmrc
       - name: Configure npm
         run: npm install -g npm@12.2.0
-      - name: update-api
-        run: cd api && npm update --save
+      - name: update-front-end
+        run: cd front-end && npm update --save
+      - name: update-story-generator
+        run: cd story-generator && npm update --save
       - name: Commit and create PR
         uses: peter-evans/create-pull-request@v8
         with:
