@@ -13,10 +13,10 @@ export const createPrompt = (
 };
 
 /** Create URL-safe filename based on the line */
-export const getFileName = (line: string) => {
+export const getFileName = (line: string, extension: string) => {
   const lineWithoutSpaces = line.replace(/\s/g, "-");
   const sanitizedLine = lineWithoutSpaces.replace(/[^a-zA-Z0-9-]/g, "");
-  return `${sanitizedLine}.png`;
+  return `${sanitizedLine}.${extension}`;
 };
 
 /** Generates the baseUrl to be used as the static site URL prefix. The

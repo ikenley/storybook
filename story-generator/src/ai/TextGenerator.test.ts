@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OpenRouterClient from "./OpenRouterClient.ts";
 import TextGenerator, { TEXT_MODEL } from "./TextGenerator.ts";
 
 // Don't wait between retries.
@@ -17,7 +18,11 @@ const reply = (content: string | null, finish_reason = "stop") =>
   json({ choices: [{ finish_reason, message: { content } }] });
 
 const generate = () =>
-  new TextGenerator("test-key").generate("job-1", "Finn", "a dancing fish");
+  new TextGenerator(new OpenRouterClient("test-key")).generate(
+    "job-1",
+    "Finn",
+    "a dancing fish",
+  );
 
 beforeEach(() => {
   fetchMock.mockReset();
