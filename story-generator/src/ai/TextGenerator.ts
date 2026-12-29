@@ -1,8 +1,7 @@
-import {
-  type BedrockRuntimeClient,
-  InvokeModelCommand,
-} from "@aws-sdk/client-bedrock-runtime";
+import type OpenRouterClient from "./OpenRouterClient.ts";
 import { parseStoryLines } from "./textUtil.ts";
+
+export const TEXT_MODEL = "anthropic/claude-sonnet-5.6";
 
 /** Returned to Step Functions, which passes `lines` to the human review.
  *  Four short lines are far below the 256 KiB state payload limit. */
@@ -11,11 +10,19 @@ export type TextGeneratorResponse = {
   lines: string[];
 };
 
-export default class TextGenerator {
-  private bedrockRuntimeClient: BedrockRuntimeClient;
+/** The parts of an OpenRouter chat completion that we read. */
+type ChatCompletion = {
+  choices?: {
+    finish_reason?: string | null;
+    message?: { content?: string | null };
+  }[];
+};
 
-  constructor(bedrockRuntimeClient: BedrockRuntimeClient) {
-    this.bedrockRuntimeClient = bedrockRuntimeClient;
+export default class TextGenerator {
+  private openRouter: OpenRouterClient;
+
+  constructor(openRouter: OpenRouterClient) {
+    this.openRouter = openRouter;
   }
 
   /** Generate the story's lines. */
@@ -33,37 +40,42 @@ export default class TextGenerator {
    */
   async generateText(title: string, description: string): Promise<string[]> {
     console.log("generateText", JSON.stringify({ title, description }));
-    const payload = {
-      anthropic_version: "bedrock-2023-05-31",
-      max_tokens: 1000,
-      messages: [
-        {
-          role: "user",
-          content: `Write a 4-line rhyming children's poem. 
+    const prompt = `Write a 4-line rhyming children's poem. 
 
-It has the title "${title}". It is about ${description}.`,
-        },
-      ],
-    };
+It has the title "${title}". It is about ${description}.`;
 
-    const input = {
-      // InvokeModelRequest
-      body: JSON.stringify(payload),
-      contentType: "application/json",
-      accept: "*/*",
-      modelId: "global.anthropic.claude-sonnet-4-6",
-    };
-    const command = new InvokeModelCommand(input);
-    const response = await this.bedrockRuntimeClient.send(command);
-
-    const decodedResponseBody = new TextDecoder().decode(response.body);
-    const responseBody = JSON.parse(decodedResponseBody);
-    const textResponse = responseBody.content[0].text;
+    const textResponse = await this.complete(prompt);
     console.log("textResponse", JSON.stringify(textResponse));
 
     const lines = parseStoryLines(textResponse);
     console.log("lines", JSON.stringify({ lines }));
 
     return lines;
+  }
+
+  /** Send one chat completion request and return the reply's text. */
+  private async complete(prompt: string): Promise<string> {
+    const completion = await this.openRouter.post<ChatCompletion>(
+      "/chat/completions",
+      {
+        model: TEXT_MODEL,
+        // Includes reasoning tokens, so far more than the poem needs.
+        max_tokens: 4000,
+        reasoning: { effort: "low" },
+        messages: [{ role: "user", content: prompt }],
+      },
+    );
+
+    const choice = completion.choices?.[0];
+    if (choice?.finish_reason === "length") {
+      throw new Error("OpenRouter reply was cut off at max_tokens");
+    }
+    const content = choice?.message?.content;
+    if (!content?.trim()) {
+      throw new Error(
+        `OpenRouter returned no text (finish_reason: ${choice?.finish_reason})`,
+      );
+    }
+    return content;
   }
 }

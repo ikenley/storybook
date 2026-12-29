@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SESClient } from "@aws-sdk/client-ses";
-import { GoogleGenAI } from "@google/genai";
 import type { Context } from "aws-lambda";
 import ImageGeneratorService from "./ai/ImageGeneratorService.ts";
+import OpenRouterClient from "./ai/OpenRouterClient.ts";
 import TextGenerator, {
   type TextGeneratorResponse,
 } from "./ai/TextGenerator.ts";
@@ -28,7 +27,7 @@ export const handler = async (event: any, _context: Context) => {
     // has the same length limit.
     const title = validateTitle(event.Title);
     const description = event.Description;
-    result = await generateText(config, title, description);
+    result = await generateText(title, description);
   } else if (event.Command === "GenerateImages") {
     result = await generateImages(config, event);
   } else if (event.Command === "SendConfirmationEmail") {
@@ -53,17 +52,17 @@ export const handler = async (event: any, _context: Context) => {
   return result;
 };
 
+/** Read the key only for commands that generate something. */
+const getOpenRouterClient = () =>
+  new OpenRouterClient(requireEnv("OPENROUTER_API_KEY"));
+
 const generateText = async (
-  config: ConfigOptions,
   title: string,
   description: string,
 ): Promise<TextGeneratorResponse> => {
-  const bedrockRuntimeClient = new BedrockRuntimeClient({
-    region: config.aws.region,
-  });
   const jobId = randomUUID();
 
-  const textGenerator = new TextGenerator(bedrockRuntimeClient);
+  const textGenerator = new TextGenerator(getOpenRouterClient());
   const result = await textGenerator.generate(jobId, title, description);
 
   return result;
@@ -78,7 +77,7 @@ const generateImages = async (config: ConfigOptions, event: any) => {
   const description: string = event.Description;
   const artNote: string = event.ArtNote;
 
-  const genAI = new GoogleGenAI({ apiKey: requireEnv("GEMINI_API_KEY") });
+  const openRouter = getOpenRouterClient();
   const s3Client = new S3Client({
     region: config.aws.region,
   });
@@ -94,7 +93,11 @@ const generateImages = async (config: ConfigOptions, event: any) => {
           ),
         );
 
-  const imageGenerator = new ImageGeneratorService(config, genAI, fileService);
+  const imageGenerator = new ImageGeneratorService(
+    config,
+    openRouter,
+    fileService,
+  );
 
   const result = await imageGenerator.generate(
     jobId,

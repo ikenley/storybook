@@ -1,11 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import type { GoogleGenAI } from "@google/genai";
 import type { ConfigOptions } from "../config/ConfigOptions.ts";
 import type FileService from "../s3/FileService.ts";
 import type { S3Result } from "../s3/FileService.ts";
+import type OpenRouterClient from "./OpenRouterClient.ts";
 import * as textUtil from "./textUtil.ts";
+
+export const IMAGE_MODEL = "google/gemini-nano-banana-3";
+
+/** The parts of an OpenRouter image response that we read. */
+type ImageResponse = {
+  data?: { b64_json?: string; media_type?: string }[];
+};
+
+/** File extension for each image type a model may return. */
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+type GeneratedImage = { filePath: string; extension: string };
 
 export type StoryBookPage = {
   pageNumber: number;
@@ -20,16 +36,16 @@ export type StorybookConfig = {
 
 export default class ImageGeneratorService {
   private config: ConfigOptions;
-  private genAI: GoogleGenAI;
+  private openRouter: OpenRouterClient;
   private fileService: FileService;
 
   constructor(
     config: ConfigOptions,
-    genAI: GoogleGenAI,
+    openRouter: OpenRouterClient,
     fileService: FileService,
   ) {
     this.config = config;
-    this.genAI = genAI;
+    this.openRouter = openRouter;
     this.fileService = fileService;
   }
 
@@ -105,14 +121,14 @@ export default class ImageGeneratorService {
       isCover,
     );
 
-    const imgPath = await this.createImage(prompt);
+    const { filePath, extension } = await this.createImage(prompt);
 
     // Upload to S3
-    const fileName = textUtil.getFileName(page.line);
+    const fileName = textUtil.getFileName(page.line, extension);
     const fileKeySuffix = `${jobId}/${fileName}`;
     const { bucketName, keyPrefix } = this.config.s3.static;
     const { s3Key } = await this.fileService.uploadToS3(
-      imgPath,
+      filePath,
       fileKeySuffix,
       bucketName,
       keyPrefix,
@@ -124,29 +140,32 @@ export default class ImageGeneratorService {
   }
 
   /** Generate an image based on a prompt.
-   * Returns the path to the generated image.
+   * Returns the generated image's path and file extension.
    */
-  async createImage(prompt: string): Promise<string> {
+  async createImage(prompt: string): Promise<GeneratedImage> {
     const imageId = randomUUID();
     console.log("createImage", JSON.stringify({ imageId, prompt }));
 
-    const response = await this.genAI.models.generateContent({
-      model: "gemini-2.5-flash-image",
-      contents: prompt,
+    const response = await this.openRouter.post<ImageResponse>("/images", {
+      model: IMAGE_MODEL,
+      prompt,
+      // Otherwise the model picks a shape, which can differ between pages.
+      aspect_ratio: "1:1",
+      resolution: "1K",
     });
 
-    const imagePart = response.candidates?.[0]?.content?.parts?.find(
-      (p: any) => p.inlineData,
-    );
-    if (!imagePart?.inlineData?.data) {
-      throw new Error("No image data in Gemini response");
+    const image = response.data?.[0];
+    if (!image?.b64_json) {
+      throw new Error("No image data in OpenRouter response");
+    }
+    const extension = IMAGE_EXTENSIONS[image.media_type ?? ""];
+    if (!extension) {
+      throw new Error(`Unexpected image type: ${image.media_type}`);
     }
 
-    const filePath = path.join("/tmp", `${imageId}.png`);
-    await writeFile(filePath, imagePart.inlineData.data, {
-      encoding: "base64",
-    });
-    return filePath;
+    const filePath = path.join("/tmp", `${imageId}.${extension}`);
+    await writeFile(filePath, image.b64_json, { encoding: "base64" });
+    return { filePath, extension };
   }
 
   /** Upload StoryBookConfig JSON file to S3 data lake */

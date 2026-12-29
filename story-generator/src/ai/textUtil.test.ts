@@ -12,17 +12,17 @@ import {
 
 describe("getFileName", () => {
   it("replaces spaces with hyphens and appends .png", () => {
-    expect(getFileName("the fish danced")).toBe("the-fish-danced.png");
+    expect(getFileName("the fish danced", "png")).toBe("the-fish-danced.png");
   });
 
   it("strips punctuation that is not URL-safe", () => {
-    expect(getFileName("Hello, world! (part 2)")).toBe(
+    expect(getFileName("Hello, world! (part 2)", "png")).toBe(
       "Hello-world-part-2.png",
     );
   });
 
   it("preserves case", () => {
-    expect(getFileName("The Fish")).toBe("The-Fish.png");
+    expect(getFileName("The Fish", "png")).toBe("The-Fish.png");
   });
 });
 

@@ -39,7 +39,7 @@ describe("handler input checks", () => {
   });
 
   it("rejects invalid approved lines before generating images", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
     await expect(
       handler(
         {
