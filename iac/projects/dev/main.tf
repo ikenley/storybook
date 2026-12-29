@@ -34,5 +34,6 @@ module "main" {
   sns_email_addresses = toset([var.sns_email_address])
   reviewer_emails     = [var.sns_email_address]
 
-  gemini_api_key = var.gemini_api_key
+  gemini_api_key     = var.gemini_api_key
+  openrouter_api_key = var.openrouter_api_key
 }

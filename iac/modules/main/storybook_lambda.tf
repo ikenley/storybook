@@ -63,6 +63,7 @@ resource "aws_lambda_function" "storybook_lambda" {
       CDN_DOMAIN                     = data.aws_ssm_parameter.static_s3_bucket_name.value
       FROM_EMAIL_ADDRESS             = var.ses_email_address
       GEMINI_API_KEY                 = var.gemini_api_key
+      OPENROUTER_API_KEY             = var.openrouter_api_key
     }
   }
 

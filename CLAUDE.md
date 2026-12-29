@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Storybook is an AI-powered children's book generator that uses AWS Step Functions to orchestrate the creation of illustrated stories. The system generates text via Claude 3.5 Sonnet, creates AI images, builds a static website with Astro, and deploys to CloudFront.
+Storybook is an AI-powered children's book generator that uses AWS Step Functions to orchestrate the creation of illustrated stories. The system generates text via Claude Sonnet 5.6 (through OpenRouter), creates AI images, builds a static website with Astro, and deploys to CloudFront.
 
 ## Repository Structure
 
@@ -50,7 +50,7 @@ terraform apply
 ## Architecture
 
 The Step Function workflow (`iac/modules/main/ai_sfn_state_machine.tf`):
-1. **CreateText** - Lambda generates the story's 4 lines via Bedrock and returns them in the state output
+1. **CreateText** - Lambda generates the story's 4 lines via OpenRouter and returns them in the state output
 2. **RequestReview** - human-review's sfn-shim (`waitForTaskToken`) emails `reviewer_emails`; the reviewer can edit the title and lines, then approves or denies. The review expires after 7 days (`HumanReview.Expired`)
 3. **Notify{Approved,Denied,Expired}** - Lambda emails the requester (`UserEmailAddress`) the outcome; a failed email doesn't fail the story
 4. **CreateImage** - Lambda generates images (Gemini) from the *approved* title and lines, and returns the site's `baseUrl` (`/storybook/<title-slug>-<first 8 of jobId>`)
